@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="md_theme_primary">#FF1A1A1A</color>
+    <color name="md_theme_on_primary">#FFFFFFFF</color>
+    <color name="toy_preview_bg">#FF000000</color>
+    <color name="toy_preview_fg">#FFFFFFFF</color>
+</resources>

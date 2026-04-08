@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Heart Glyph Toy</string>
+    <string name="glyph_toy_name">Heart</string>
+    <string name="glyph_toy_summary">A heart that explodes into sprinkles and says luv u.</string>
+    <string name="main_headline">Heart Glyph Toy</string>
+    <string name="main_body">This toy displays a heart on the Glyph Matrix. Long-press the Glyph Button to watch it explode into sparkling sprinkles and reveal a "luv u" message. Long-press again to bring the heart back.</string>
+    <string name="open_glyph_toys_manager">Activate in Glyph Toys</string>
+    <string name="toys_manager_unavailable">Glyph Toys manager is only available on supported Nothing phones (OS 20250829+).</string>
+</resources>
