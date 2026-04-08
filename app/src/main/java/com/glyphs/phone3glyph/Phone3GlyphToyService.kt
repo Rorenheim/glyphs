@@ -9,9 +9,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import com.nothing.ketchum.Glyph
-import com.nothing.ketchum.GlyphMatrixFrame
 import com.nothing.ketchum.GlyphMatrixManager
-import com.nothing.ketchum.GlyphMatrixObject
 import com.nothing.ketchum.GlyphToy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,9 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.max
-import kotlin.math.roundToInt
-import kotlin.random.Random
+import org.json.JSONObject
 
 class Phone3GlyphToyService : Service() {
 
@@ -30,6 +26,9 @@ class Phone3GlyphToyService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var animationJob: Job? = null
     private var showingHeart = true
+
+    private var animFrames: Array<IntArray>? = null
+    private var animFps = 30
 
     // ── Glyph Button messenger ───────────────────────────────────────────
 
@@ -41,7 +40,7 @@ class Phone3GlyphToyService : Service() {
                     if (!data.containsKey(GlyphToy.MSG_GLYPH_TOY_DATA)) return
                     when (data.getString(GlyphToy.MSG_GLYPH_TOY_DATA)) {
                         GlyphToy.EVENT_CHANGE -> onGlyphLongPress()
-                        GlyphToy.EVENT_AOD -> displayHeart()
+                        GlyphToy.EVENT_AOD -> displayHeartFrame()
                         else -> {}
                     }
                 }
@@ -55,13 +54,14 @@ class Phone3GlyphToyService : Service() {
     // ── Service lifecycle ────────────────────────────────────────────────
 
     override fun onBind(intent: Intent?): IBinder {
+        loadAnimation()
         val manager = GlyphMatrixManager.getInstance(applicationContext)
             ?: return serviceMessenger.binder
         gm = manager
         manager.init(object : GlyphMatrixManager.Callback {
             override fun onServiceConnected(name: ComponentName?) {
                 manager.register(Glyph.DEVICE_23112)
-                displayHeart()
+                displayHeartFrame()
             }
             override fun onServiceDisconnected(name: ComponentName?) {}
         })
@@ -77,142 +77,54 @@ class Phone3GlyphToyService : Service() {
         return false
     }
 
+    // ── Load animation from assets ───────────────────────────────────────
+
+    private fun loadAnimation() {
+        if (animFrames != null) return
+        val json = assets.open(ANIM_ASSET).bufferedReader().use { it.readText() }
+        val root = JSONObject(json)
+        animFps = root.optInt("fps", 30)
+        val arr = root.getJSONArray("frames")
+        animFrames = Array(arr.length()) { i ->
+            val row = arr.getJSONArray(i)
+            IntArray(row.length()) { j -> row.getInt(j) }
+        }
+    }
+
     // ── Interaction ──────────────────────────────────────────────────────
 
     private fun onGlyphLongPress() {
         animationJob?.cancel()
         if (showingHeart) {
-            runExplosionSequence()
+            playFullAnimation()
         } else {
-            displayHeart()
+            displayHeartFrame()
         }
         showingHeart = !showingHeart
     }
 
-    // ── Heart (idle state) ───────────────────────────────────────────────
-
-    private fun displayHeart() {
+    /** Show frame 0 (fully-lit heart) as the idle / AOD state. */
+    private fun displayHeartFrame() {
         val manager = gm ?: return
-        val frame = IntArray(MATRIX_SIZE)
-        for ((x, y) in HEART_PIXELS) {
-            frame[y * SIDE + x] = MAX_BRIGHT
-        }
-        manager.setMatrixFrame(frame)
+        val frames = animFrames ?: return
+        manager.setMatrixFrame(frames[HEART_IDLE_FRAME])
     }
 
-    // ── Explosion → sprinkles → "luv u" ─────────────────────────────────
-
-    private fun runExplosionSequence() {
+    /** Play every frame from the JSON at the recorded fps. */
+    private fun playFullAnimation() {
+        val frames = animFrames ?: return
         animationJob = scope.launch {
             val manager = gm ?: return@launch
-
-            // -- Phase 1: heart pixels explode outward (~1.2 s) --
-            val particles = HEART_PIXELS.map { (px, py) ->
-                val dx = px - CENTER_X
-                val dy = py - CENTER_Y
-                val spread = 0.7f + Random.nextFloat() * 0.6f
-                Particle(
-                    x = px.toFloat(),
-                    y = py.toFloat(),
-                    vx = dx * 0.18f * spread + (Random.nextFloat() - 0.5f) * 0.4f,
-                    vy = dy * 0.18f * spread + (Random.nextFloat() - 0.5f) * 0.4f,
-                    brightness = MAX_BRIGHT,
-                )
+            val delayMs = 1000L / animFps
+            for (frame in frames) {
+                manager.setMatrixFrame(frame)
+                delay(delayMs)
             }
-
-            repeat(EXPLOSION_FRAMES) {
-                val buf = IntArray(MATRIX_SIZE)
-                for (p in particles) {
-                    p.x += p.vx
-                    p.y += p.vy
-                    p.brightness = max(0, p.brightness - EXPLOSION_FADE_STEP)
-                    val ix = p.x.roundToInt()
-                    val iy = p.y.roundToInt()
-                    if (ix in 0 until SIDE && iy in 0 until SIDE && p.brightness > 0) {
-                        val idx = iy * SIDE + ix
-                        buf[idx] = max(buf[idx], p.brightness)
-                    }
-                }
-                manager.setMatrixFrame(buf)
-                delay(FRAME_MS)
-            }
-
-            // -- Phase 2: sprinkles rain (~1.4 s) --
-            repeat(SPRINKLE_FRAMES) { i ->
-                val buf = IntArray(MATRIX_SIZE)
-                val count = if (i < 10) 15 + i * 3 else max(8, 45 - i * 2)
-                repeat(count) {
-                    buf[Random.nextInt(MATRIX_SIZE)] = Random.nextInt(600, MAX_BRIGHT)
-                }
-                manager.setMatrixFrame(buf)
-                delay(70)
-            }
-
-            // -- Phase 3: brief dark pause --
-            manager.setMatrixFrame(IntArray(MATRIX_SIZE))
-            delay(250)
-
-            // -- Phase 4: "luv u" fades in --
-            displayLuvU(manager)
         }
     }
-
-    private fun displayLuvU(manager: GlyphMatrixManager) {
-        val textObj = GlyphMatrixObject.Builder()
-            .setText("luv u")
-            .setPosition(0, 8)
-            .setBrightness(MAX_BRIGHT_OBJ)
-            .build()
-        val frame = GlyphMatrixFrame.Builder()
-            .addTop(textObj)
-            .build(applicationContext)
-        manager.setMatrixFrame(frame.render())
-    }
-
-    // ── Data ─────────────────────────────────────────────────────────────
-
-    private data class Particle(
-        var x: Float,
-        var y: Float,
-        var vx: Float,
-        var vy: Float,
-        var brightness: Int,
-    )
 
     private companion object {
-        const val SIDE = 25
-        const val MATRIX_SIZE = SIDE * SIDE
-        const val MAX_BRIGHT = 2047
-        const val MAX_BRIGHT_OBJ = 255
-        const val FRAME_MS = 50L
-        const val EXPLOSION_FRAMES = 24
-        const val EXPLOSION_FADE_STEP = 85
-        const val SPRINKLE_FRAMES = 20
-
-        const val CENTER_X = 12f
-        const val CENTER_Y = 10.5f
-
-        /** Heart shape on the 25×25 grid, symmetric around x = 12. */
-        val HEART_PIXELS: List<Pair<Int, Int>> = buildList {
-            fun row(y: Int, vararg ranges: IntRange) {
-                for (r in ranges) for (x in r) add(x to y)
-            }
-            row(3,  5..9,   15..19)
-            row(4,  3..11,  13..21)
-            row(5,  2..22)
-            row(6,  1..23)
-            row(7,  1..23)
-            row(8,  2..22)
-            row(9,  3..21)
-            row(10, 4..20)
-            row(11, 5..19)
-            row(12, 6..18)
-            row(13, 7..17)
-            row(14, 8..16)
-            row(15, 9..15)
-            row(16, 10..14)
-            row(17, 11..13)
-            row(18, 12..12)
-        }
+        const val ANIM_ASSET = "heart_animation.json"
+        const val HEART_IDLE_FRAME = 8
     }
 }
